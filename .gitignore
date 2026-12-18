@@ -34,3 +34,4 @@ paper/*.fdb_latexmk
 .idea/
 .DS_Store
 Thumbs.db
+runs_all.log
