@@ -1,0 +1,36 @@
+# data and training artefacts
+data/
+runs/
+*.pt
+*.pth
+*.npz
+outputs*/
+
+# local material not meant for the repository
+_archive/
+kaggle*.json
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# latex build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.synctex.gz
+paper/*.fls
+paper/*.fdb_latexmk
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
