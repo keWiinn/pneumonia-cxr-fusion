@@ -7,7 +7,7 @@ data:
   split: patient        # patient-level split (v2); "image" reproduces the v1 split
   img_size: 224
   clahe: true
-  num_workers: 4
+  num_workers: 2
 
 model:
   arch: gcaf
