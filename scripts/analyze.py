@@ -33,7 +33,7 @@ C_MAIN, C_BASE, C_ALT = "#257de0", "#f47230", "#00b894"
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 
 LABELS = {
-    "gcaf": "GCAF-Net (ours, v2)",
+    "gcaf": "GCAF-Net, CLAHE input",
     "v1_baseline": "v1 DINOv2+CNN concat",
     "v1_image_split": "v1 (image-level split)",
     "cnn_only": "CNN branch only",
@@ -43,9 +43,11 @@ LABELS = {
     "frozen": "w/o LoRA (frozen ViT)",
     "single_layer": "w/o multi-layer agg.",
     "no_aux": "w/o auxiliary head",
-    "no_clahe": "w/o CLAHE",
+    "no_clahe": "GCAF-Net, raw input",
 }
-COMPARISON = ["cnn_only", "vit_only", "v1_baseline", "gcaf"]
+COMPARISON = ["cnn_only", "vit_only", "v1_baseline", "gcaf", "no_clahe"]
+MAIN = "no_clahe"  # recommended configuration (CLAHE removed after the ablation, see paper)
+ABL_LABELS = {**LABELS, "gcaf": "Full GCAF-Net", "no_clahe": "w/o CLAHE"}
 ABLATIONS = ["gcaf", "no_xattn", "no_gate", "frozen", "single_layer", "no_aux", "no_clahe"]
 
 
@@ -70,6 +72,10 @@ def load_runs(root: Path) -> dict:
                 "pred": dict(np.load(d / "predictions.npz")),
                 "dir": d,
             }
+            cfg = json.loads((d / "config.json").read_text())
+            params = runs[d.name]["metrics"].get("params")
+            if params and cfg["train"].get("freeze_epochs"):
+                params["trainable"] = params["total"]  # backbone is unfrozen for the final epochs
     return runs
 
 
@@ -90,14 +96,16 @@ def write_table(rows: list[list[str]], header: list[str], out: Path, caption: st
     md = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     md += ["| " + " | ".join(r) + " |" for r in rows]
     out.with_suffix(".md").write_text(f"{caption}\n\n" + "\n".join(md) + "\n")
-    tex = [" & ".join(header) + r" \\ \midrule"] + [" & ".join(r) + r" \\" for r in rows]
+    body = [" & ".join(header) + r" \\ \midrule"] + [" & ".join(r) + r" \\" for r in rows]
+    spec = "l" + "r" + "c" * (len(header) - 2)
+    tex = [rf"\begin{{tabular}}{{{spec}}}", r"\toprule", *body, r"\bottomrule", r"\end{tabular}"]
     out.with_suffix(".tex").write_text("\n".join(tex).replace("%", r"\%").replace("_", r"\_") + "\n")
 
 
-def metric_row(name: str, run: dict, key: str = "test_tta_cal@thr") -> list[str]:
+def metric_row(name: str, run: dict, key: str = "test_tta_cal@thr", labels: dict = LABELS) -> list[str]:
     m = run["metrics"][key]
     params = run["metrics"].get("params", {}).get("trainable", float("nan"))
-    return [LABELS.get(name, name), f"{params / 1e6:.2f}M", fmt(m["accuracy"]), fmt(m["auc"]), fmt(m["f1"]),
+    return [labels.get(name, name), f"{params / 1e6:.2f}M", fmt(m["accuracy"]), fmt(m["auc"]), fmt(m["f1"]),
             fmt(m["sensitivity"]), fmt(m["specificity"]), fmt(m["ece"])]
 
 
@@ -107,7 +115,7 @@ def metric_row(name: str, run: dict, key: str = "test_tta_cal@thr") -> list[str]
 
 def fig_roc_pr(runs: dict, out: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.6))
-    series = [(n, c) for n, c in (("gcaf", C_MAIN), ("v1_baseline", C_BASE), ("vit_only", C_ALT)) if n in runs]
+    series = [(n, c) for n, c in ((MAIN, C_MAIN), ("v1_baseline", C_BASE), ("gcaf", C_ALT)) if n in runs]
     for name, colour in series:
         y, p, _ = calibrated_test_probs(runs[name])
         fpr, tpr, _ = roc_curve(y, p)
@@ -125,7 +133,7 @@ def fig_roc_pr(runs: dict, out: Path) -> None:
 
 def fig_curves(runs: dict, out: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.4))
-    for name, colour in (("gcaf", C_MAIN), ("v1_baseline", C_BASE)):
+    for name, colour in ((MAIN, C_MAIN), ("v1_baseline", C_BASE)):
         if name not in runs or not runs[name]["history"]:
             continue
         h = runs[name]["history"]["history"]
@@ -155,7 +163,7 @@ def fig_reliability(run: dict, out: Path) -> dict:
         ax.plot(mp[ok], fp[ok], marker="o", ms=4, color=colour, label=f"{lab} (ECE {m['ece']:.3f})")
         stats[lab] = {"ece": m["ece"], "brier": m["brier"]}
     ax.set(xlabel="Mean predicted probability", ylabel="Observed pneumonia fraction",
-           title="Reliability diagram, GCAF-Net (test)")
+           title="Reliability, GCAF-Net raw input (test)")
     ax.legend(loc="upper left")
     fig.savefig(out / "reliability.pdf")
     plt.close(fig)
@@ -183,7 +191,7 @@ def fig_selective(run: dict, out: Path) -> list[dict]:
 
 
 def fig_confusion(runs: dict, out: Path) -> None:
-    names = [n for n in ("v1_baseline", "gcaf") if n in runs]
+    names = [n for n in ("v1_baseline", MAIN) if n in runs]
     fig, axes = plt.subplots(1, len(names), figsize=(3.4 * len(names) / 1.4, 2.4))
     axes = np.atleast_1d(axes)
     for ax, name in zip(axes, names):
@@ -216,7 +224,7 @@ def fig_ablation(runs: dict, out: Path) -> None:
             ax.text(v + 0.001, yv, f"{v:.3f}", va="center", fontsize=6.5, color=INK)
         ax.set_title(title)
         ax.grid(axis="y", visible=False)
-    axes[0].set_yticks(ypos, [LABELS[n] for n in names])
+    axes[0].set_yticks(ypos, [ABL_LABELS[n] for n in names])
     fig.savefig(out / "ablation.pdf")
     plt.close(fig)
 
@@ -258,12 +266,105 @@ def subtype_metrics(run: dict) -> dict | None:
             "bacterial_vs_viral_accuracy": float(((p_viral >= 0.5) == (sub[pos] == 2)).mean())}
 
 
+def write_macros(summary: dict, path: Path) -> None:
+    """Emit \\newcommand definitions so the paper never hand-copies a number."""
+    lines = ["% Generated by scripts/analyze.py from results/summary.json. Do not edit."]
+
+    def put(name: str, value, digits: int = 3, pct: bool = False):
+        if value is None:
+            return
+        if isinstance(value, float):
+            value = f"{value * 100:.1f}" if pct else f"{value:.{digits}f}"
+        lines.append(f"\\newcommand{{\\{name}}}{{{value}}}")
+
+    tags = {"gcaf": "G", "no_clahe": "R", "v1_baseline": "V", "vit_only": "T", "cnn_only": "C", "no_xattn": "AX",
+            "no_gate": "AG", "frozen": "AF", "single_layer": "AL", "no_aux": "AA"}
+    for run, tag in tags.items():
+        r = summary["runs"].get(run)
+        if not r:
+            continue
+        for key, sfx in (("test_tta_cal@thr", ""), ("test_plain@0.5", "Plain")):
+            m = r[key]
+            for k, n in (("accuracy", "Acc"), ("auc", "Auc"), ("f1", "Fone"), ("sensitivity", "Sens"),
+                         ("specificity", "Spec"), ("ece", "Ece"), ("brier", "Brier"), ("precision", "Prec")):
+                put(f"{tag}{n}{sfx}", float(m[k]))
+            tn, fp = m["confusion"][0]
+            fn, tp = m["confusion"][1]
+            put(f"{tag}FP{sfx}", fp)
+            put(f"{tag}FN{sfx}", fn)
+        put(f"{tag}Params", f"{r['params']['trainable'] / 1e6:.2f}M")
+        put(f"{tag}ParamsTotal", f"{r['params']['total'] / 1e6:.1f}M")
+        put(f"{tag}Minutes", f"{r.get('train_minutes', 0):.1f}")
+        put(f"{tag}Temp", float(r["temperature"]), 2)
+        put(f"{tag}Thr", float(r["threshold"]), 3)
+        put(f"{tag}ValAuc", float(r["best_val_auc"]), 4)
+
+    for tag, key in (("R", "main_bootstrap_ci"), ("V", "v1_bootstrap_ci")):
+        for k, n in (("accuracy", "Acc"), ("auc", "Auc"), ("f1", "Fone"), ("sensitivity", "Sens"),
+                     ("specificity", "Spec")):
+            if key in summary:
+                lo, hi = summary[key][k]
+                put(f"{tag}{n}CI", f"[{lo:.3f}, {hi:.3f}]")
+
+    for other, mc in summary.get("mcnemar_vs_main", {}).items():
+        tag = tags.get(other)
+        if tag:
+            p = mc["p_value"]
+            put(f"McP{tag}", f"{p:.3f}" if p >= 0.001 else "<0.001")
+            put(f"McA{tag}", mc["a_only_correct"])
+            put(f"McB{tag}", mc["b_only_correct"])
+
+    cal = summary.get("calibration", {})
+    if cal:
+        put("EceBefore", float(cal["Before scaling"]["ece"]))
+        put("EceAfter", float(cal["After temperature scaling"]["ece"]))
+        put("BrierBefore", float(cal["Before scaling"]["brier"]))
+        put("BrierAfter", float(cal["After temperature scaling"]["brier"]))
+    for row in summary.get("selective", []):
+        c = {100: "Full", 95: "NinetyFive", 90: "Ninety", 85: "EightyFive", 80: "Eighty"}[int(round(row["coverage"] * 100))]
+        put(f"SelAcc{c}", float(row["accuracy"]))
+        put(f"SelSens{c}", float(row["sensitivity"]))
+        put(f"SelSpec{c}", float(row["specificity"]))
+        put(f"SelKept{c}", row["n_kept"])
+    sub = summary.get("subtype") or {}
+    put("SubAcc", sub.get("three_class_accuracy"))
+    put("SubBVAuc", sub.get("bacterial_vs_viral_auc"))
+    put("SubBVAcc", sub.get("bacterial_vs_viral_accuracy"))
+    gl = summary.get("gate_layers") or {}
+    if gl.get("final_gate") is not None:
+        put("GateFinal", float(gl["final_gate"]), 2)
+    for i, w in enumerate(gl.get("layer_weights") or []):
+        put(f"LayerW{'abcd'[i]}", float(w), 2)
+
+    leak = summary.get("leakage", {})
+    if "v1_image_split" in leak:
+        put("LeakValAuc", float(leak["v1_image_split"]["best_val_auc"]), 4)
+        put("LeakTestAuc", float(leak["v1_image_split"]["test_auc"]), 4)
+    if "v1_baseline" in leak:
+        put("PatValAuc", float(leak["v1_baseline"]["best_val_auc"]), 4)
+        put("PatTestAuc", float(leak["v1_baseline"]["test_auc"]), 4)
+    si = leak.get("split_info")
+    if si:
+        put("PoolImages", si["pool_images"])
+        put("PoolPatients", si["pool_patients"])
+        put("TestImages", si["test_images"])
+        put("LeakSharedTest", si["pool_test_shared_patients"])
+        for sp, tag in (("patient", "P"), ("image", "I")):
+            for k, n in (("train_images", "TrainImg"), ("val_images", "ValImg"), ("train_patients", "TrainPat"),
+                         ("val_patients", "ValPat"), ("shared_patients", "Shared"),
+                         ("val_images_with_shared_patient", "ValLeakImg")):
+                put(f"Split{tag}{n}", si[sp][k])
+        put("SplitILeakPct", f"{100 * si['image']['val_images_with_shared_patient'] / si['image']['val_images']:.1f}")
+    path.write_text("\n".join(lines) + "\n")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", default="runs", type=Path)
     ap.add_argument("--out", default="results", type=Path)
     ap.add_argument("--figures", default="paper/figures", type=Path)
     ap.add_argument("--split-info", default="data/cache/split_info.json", type=Path)
+    ap.add_argument("--macros", default="paper/results.tex", type=Path)
     args = ap.parse_args()
     style()
     runs = load_runs(args.runs)
@@ -283,28 +384,28 @@ def main() -> None:
                 args.out / "tables" / "comparison", "Test set, flip-TTA, temperature-scaled, validation threshold.")
     write_table([metric_row(n, runs[n], "test_plain@0.5") for n in COMPARISON if n in runs], header,
                 args.out / "tables" / "comparison_plain", "Test set, single pass, threshold 0.5 (v1 protocol).")
-    write_table([metric_row(n, runs[n]) for n in ABLATIONS if n in runs], header,
+    write_table([metric_row(n, runs[n], labels=ABL_LABELS) for n in ABLATIONS if n in runs], header,
                 args.out / "tables" / "ablation", "Ablations, same protocol as the comparison table.")
 
-    if "gcaf" in runs:
-        y, p, thr = calibrated_test_probs(runs["gcaf"])
-        summary["gcaf_bootstrap_ci"] = bootstrap_ci(y, p, thr)
+    if MAIN in runs:
+        y, p, thr = calibrated_test_probs(runs[MAIN])
+        summary["main_bootstrap_ci"] = bootstrap_ci(y, p, thr)
         pred_g = (p >= thr).astype(int)
-        summary["mcnemar_vs_gcaf"] = {}
+        summary["mcnemar_vs_main"] = {}
         for other in runs:
-            if other in ("gcaf", "v1_image_split"):
+            if other in (MAIN, "v1_image_split"):
                 continue
             yo, po, to = calibrated_test_probs(runs[other])
-            summary["mcnemar_vs_gcaf"][other] = mcnemar_exact(y, pred_g, (po >= to).astype(int))
+            summary["mcnemar_vs_main"][other] = mcnemar_exact(y, pred_g, (po >= to).astype(int))
         if "v1_baseline" in runs:
             yb, pb, _ = calibrated_test_probs(runs["v1_baseline"])
             summary["v1_bootstrap_ci"] = bootstrap_ci(yb, pb, runs["v1_baseline"]["metrics"]["threshold"])
-        summary["calibration"] = fig_reliability(runs["gcaf"], args.figures)
-        summary["selective"] = fig_selective(runs["gcaf"], args.figures)
-        summary["subtype"] = subtype_metrics(runs["gcaf"])
-        summary["gate_layers"] = fig_gate_layers(runs["gcaf"], args.figures)
-        # Effect of each post-hoc stage on GCAF.
-        gm = runs["gcaf"]["metrics"]
+        summary["calibration"] = fig_reliability(runs[MAIN], args.figures)
+        summary["selective"] = fig_selective(runs[MAIN], args.figures)
+        summary["subtype"] = subtype_metrics(runs[MAIN])
+        summary["gate_layers"] = fig_gate_layers(runs[MAIN], args.figures)
+        # Effect of each post-hoc stage on the main model.
+        gm = runs[MAIN]["metrics"]
         summary["posthoc_stages"] = {k: {kk: gm[k][kk] for kk in ("accuracy", "auc", "f1", "sensitivity",
                                                                   "specificity", "ece", "brier")}
                                      for k in ("test_plain@0.5", "test_tta_cal@0.5", "test_tta_cal@thr")}
@@ -324,6 +425,7 @@ def main() -> None:
     fig_confusion(runs, args.figures)
     fig_ablation(runs, args.figures)
     save_json(summary, args.out / "summary.json")
+    write_macros(json.loads((args.out / "summary.json").read_text()), args.macros)
     print(json.dumps({k: v for k, v in summary.items() if k != "runs"}, indent=1, default=str)[:4000])
 
 
