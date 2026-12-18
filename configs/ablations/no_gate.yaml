@@ -1,0 +1,4 @@
+# Cross-attention, concatenation instead of the gate.
+extends: ../base.yaml
+model:
+  fusion: xattn_concat

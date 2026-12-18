@@ -1,0 +1,4 @@
+# No auxiliary bacterial/viral head.
+extends: ../base.yaml
+train:
+  aux_weight: 0.0

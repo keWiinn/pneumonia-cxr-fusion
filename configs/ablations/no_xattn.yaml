@@ -1,0 +1,4 @@
+# Gated fusion of pooled features, no cross-attention.
+extends: ../base.yaml
+model:
+  fusion: gate

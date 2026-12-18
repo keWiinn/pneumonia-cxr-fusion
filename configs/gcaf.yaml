@@ -1,0 +1,2 @@
+# Proposed v2 model: GCAF-Net with every component enabled.
+extends: base.yaml

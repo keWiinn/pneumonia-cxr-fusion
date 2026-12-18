@@ -1,0 +1,4 @@
+# v1 exactly as last semester, including the image-level validation split (leakage study).
+extends: v1_baseline.yaml
+data:
+  split: image

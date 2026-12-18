@@ -1,0 +1,4 @@
+# Backbone frozen (no LoRA).
+extends: ../base.yaml
+model:
+  adapt: frozen

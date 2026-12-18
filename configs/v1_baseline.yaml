@@ -1,0 +1,20 @@
+# Semester-6 model and recipe (davit_optimal_B.py), re-run on the patient-level split.
+extends: base.yaml
+data:
+  clahe: false
+model:
+  arch: v1
+train:
+  epochs: 30
+  batch_size: 24
+  freeze_epochs: 5
+  lr_head: 3.0e-5
+  lr_backbone: 1.0e-6
+  weight_decay: 0.01
+  schedule: constant
+  warmup_epochs: 0
+  label_smoothing: 0.0
+  aux_weight: 0.0
+  ema_decay: 0.999
+  grad_clip: null
+  select_on: raw

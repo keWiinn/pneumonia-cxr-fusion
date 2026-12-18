@@ -1,0 +1,4 @@
+# Raw images, no CLAHE.
+extends: ../base.yaml
+data:
+  clahe: false

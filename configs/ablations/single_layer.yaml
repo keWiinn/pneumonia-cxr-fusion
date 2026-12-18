@@ -1,0 +1,4 @@
+# Last DINOv2 block only, no multi-layer aggregation.
+extends: ../base.yaml
+model:
+  n_layers: 1

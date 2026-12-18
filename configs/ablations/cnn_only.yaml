@@ -1,0 +1,4 @@
+# Local CNN branch alone.
+extends: ../base.yaml
+model:
+  branches: cnn

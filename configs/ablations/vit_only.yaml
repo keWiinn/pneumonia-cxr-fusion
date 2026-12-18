@@ -1,0 +1,4 @@
+# LoRA-adapted DINOv2 alone (CLS + mean patch token).
+extends: ../base.yaml
+model:
+  branches: vit

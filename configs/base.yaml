@@ -1,0 +1,33 @@
+# Shared settings. Every other config extends this file.
+seed: 42
+out_root: runs
+
+data:
+  cache_dir: data/cache
+  split: patient        # patient-level split (v2); "image" reproduces the v1 split
+  img_size: 224
+  clahe: true
+  num_workers: 4
+
+model:
+  arch: gcaf
+  branches: both        # both | vit | cnn
+  fusion: xattn_gate    # xattn_gate | xattn_concat | gate | concat
+  adapt: lora           # lora | frozen | full
+  n_layers: 4
+  lora_rank: 8
+  dropout: 0.3
+
+train:
+  epochs: 20
+  batch_size: 32
+  lr_head: 3.0e-4
+  lr_backbone: 2.0e-4
+  weight_decay: 0.05
+  schedule: cosine
+  warmup_epochs: 1
+  label_smoothing: 0.05
+  aux_weight: 0.3
+  ema_decay: 0.998
+  grad_clip: 1.0
+  select_on: ema
