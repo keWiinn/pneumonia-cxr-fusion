@@ -1,0 +1,37 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\input{results}
+
+\begin{document}
+
+\title{GCAF-Net: Leakage-Free, Calibrated and Uncertainty-Aware Pneumonia Detection via Gated Cross-Attention Fusion of LoRA-Adapted DINOv2 and CNN Features}
+
+\author{\IEEEauthorblockN{Kevin Antony, Sanav Philip Mathew and Rishabh Jaini}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\
+Netaji Subhas University of Technology (NSUT), New Delhi, India}}
+
+\maketitle
+
+\begin{abstract}
+Last semester we proposed a hybrid of a DINOv2 vision transformer and a CNN for paediatric pneumonia detection from chest X-rays, reporting 95.8\% test accuracy. This paper reports the second phase of the project, which audits that system and redesigns both its architecture and its pipeline. The audit found that \SplitILeakPct\% of the validation images shared a patient with the training set. Re-trained on a patient-level split, the original model reaches \VAccPlain{} accuracy at its original threshold. We propose GCAF-Net. A LoRA-adapted DINOv2 encoder with multi-layer token aggregation and a residual squeeze-and-excitation CNN exchange information through bidirectional cross-attention, a learned gate fuses them, and an auxiliary head predicts bacterial versus viral pneumonia. The inference stage adds flip test-time augmentation, a validation-tuned threshold, temperature scaling and Monte-Carlo-dropout uncertainty for referring uncertain cases. Every model was re-trained under the same leakage-free protocol. The recommended GCAF-Net reaches \RAcc{} accuracy, \RAuc{} AUC and \RSens{} sensitivity on the official test set, statistically on par with the re-trained baseline ($p=\McPV$, McNemar) while training $4.4\times$ fewer parameters. Referring the 20\% most uncertain cases raises accuracy on the rest to \SelAccEighty, and the subtype head separates bacterial from viral pneumonia with an AUC of \SubBVAuc. Ablations show that CLAHE contrast enhancement hurts under the dataset's validation-to-test shift, and that temperature scaling fitted on validation data does not transfer to the shifted test set. We release code and configurations, along with scripts that regenerate every number and figure in the paper.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Pneumonia detection, chest X-ray, DINOv2, low-rank adaptation, cross-attention fusion, calibration, uncertainty estimation, explainability, data leakage
+\end{IEEEkeywords}
+
+\input{sections/method}
+\input{sections/results}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

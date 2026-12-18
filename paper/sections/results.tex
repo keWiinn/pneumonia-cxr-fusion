@@ -1,0 +1,133 @@
+\section{Results}
+
+\subsection{Effect of patient leakage}
+Table~\ref{tab:leak} contrasts the two validation protocols. In the image-level split used in semester~6, \SplitIShared{} patients appear on both sides, and \SplitIValLeakImg{} of the \SplitIValImg{} validation images (\SplitILeakPct\%) come from a patient who also has images in training. The patient-level split has no shared patients. Re-running the unchanged v1 recipe on this split gives a test accuracy of \VAccPlain{} at its original 0.5 threshold, against the 0.958 reported last semester. Validation AUC is saturated near 0.999 under both protocols, so it tracks neither the leakage nor the test-set shift discussed below.
+
+\begin{table}[t]
+\centering
+\caption{Validation protocol of v1 versus v2 (same pool of \PoolImages{} images).}
+\label{tab:leak}
+\begin{tabular}{lcc}
+\toprule
+ & Image split (v1) & Patient split (v2) \\
+\midrule
+Validation images & \SplitIValImg & \SplitPValImg \\
+Patients in both train and val & \SplitIShared & \SplitPShared \\
+Val images with a leaked patient & \SplitIValLeakImg{} (\SplitILeakPct\%) & 0 \\
+v1 best val AUC & 0.9980$^\dagger$ & \PatValAuc \\
+v1 test acc.\ ($\tau{=}0.5$) & 0.958$^\dagger$ & \VAccPlain \\
+v1 test AUC & 0.9900$^\dagger$ & \PatTestAuc \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize $^\dagger$As logged by the original semester-6 run.}
+\end{table}
+
+\subsection{Comparison with baselines}
+Table~\ref{tab:cmp} reports every model under the same inference stage. Two GCAF-Net rows are shown. The \emph{CLAHE-input} row is the configuration fixed before any test evaluation. The \emph{raw-input} row removes CLAHE: we adopt it as the recommended configuration because of the ablation in Sec.~\ref{sec:abl}, so its test numbers are post-hoc and should be read with that caveat.
+
+\begin{table*}[t]
+\centering
+\caption{Test-set results (\TestImages{} images; flip-TTA, temperature scaling, validation-tuned threshold for every model). ``Trainable'' counts parameters updated during training.}
+\label{tab:cmp}
+\input{../results/tables/comparison.tex}
+\end{table*}
+
+The recommended GCAF-Net reaches an accuracy of \RAcc{} (95\% CI \RAccCI), an AUC of \RAuc{} and a sensitivity of \RSens, missing \RFN{} of 390 pneumonia cases. v1 reaches \VAcc{} (CI \VAccCI) with \VFN{} misses. The exact McNemar test finds no significant difference between the two ($p=\McPV$; GCAF-Net alone was correct on \McAV{} images, v1 alone on \McBV). GCAF-Net reaches this parity while training \RParams{} parameters instead of \VParams, in \RMinutes{} rather than \VMinutes{} minutes on the same GPU. It also adds the subtype output, uncertainty-based referral and dual-branch explanations evaluated below. Each branch on its own is weaker: CNN only reaches \CAcc{} accuracy (AUC \CAuc), and DINOv2-LoRA alone reaches \TAcc{} (AUC \TAuc).
+
+Fig.~\ref{fig:rocpr} shows that ROC and precision--recall curves are nearly indistinguishable at the ranking level. The differences between models lie almost entirely in where normal test images fall relative to the decision threshold.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/roc_pr.pdf}
+\caption{ROC and precision--recall curves on the test set.}
+\label{fig:rocpr}
+\end{figure*}
+
+\subsection{Ablation study}
+\label{sec:abl}
+Each ablation removes one component from the full (CLAHE-input) configuration (Table~\ref{tab:abl}, Fig.~\ref{fig:abl}).
+
+\begin{table}[t]
+\centering
+\caption{Ablations (test set, same protocol as Table~\ref{tab:cmp}).}
+\label{tab:abl}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\input{../results/tables/ablation.tex}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation.pdf}
+\caption{Test AUC and F1 for each ablation.}
+\label{fig:abl}
+\end{figure}
+
+Three components clearly help. \textbf{Cross-attention} matters most: replacing it with gated fusion of pooled vectors lowers AUC from \GAuc{} to \AXAuc{} and specificity from \GSpec{} to \AXSpec, so letting the token sets interact before pooling is the key architectural change over v1. \textbf{LoRA} adaptation beats a frozen backbone (AUC \GAuc{} vs \AFAuc; sensitivity \GSens{} vs \AFSens), at the cost of only 0.15M extra trainable parameters. The single-branch baselines in Table~\ref{tab:cmp} confirm that neither branch suffices alone (AUC \CAuc{} for CNN only, \TAuc{} for DINOv2-LoRA only). The \textbf{auxiliary subtype head} leaves AUC unchanged (\AAAuc) but shifts the operating point: without it, specificity rises to \AASpec{} while the number of missed pneumonias grows from \GFN{} to \AAFN. We keep the head for its sensitivity and because its subtype output is useful in itself. \textbf{CLAHE} is the one component that hurts: removing it raises accuracy from \GAcc{} to \RAcc{} and specificity from \GSpec{} to \RSpec, and McNemar's test confirms the difference ($p=\McPG$). CLAHE amplifies local contrast, which appears to exaggerate texture in the differently acquired test normals. This is a cautionary result for a preprocessing step that our semester-6 paper described but never implemented.
+
+\subsection{Calibration and operating point}
+Table~\ref{tab:post} shows how each inference step changes the recommended model. Flip-TTA raises AUC from \RAucPlain{} to \RAuc. The validation-tuned threshold ($\tau=\RThr$) raises specificity from \RSpecPlain{} to \RSpec{} without losing sensitivity. Temperature scaling, however, did \emph{not} transfer: the fitted $T=\RTemp$ sharpens the probabilities, which suits the in-distribution validation set, but it raises test ECE from \EceBefore{} to \EceAfter{} (Fig.~\ref{fig:rel}). This is the expected failure mode of post-hoc calibration under dataset shift. We report it rather than calibrating on the test set.
+
+\begin{table}[t]
+\centering
+\caption{Effect of each inference step on the recommended GCAF-Net.}
+\label{tab:post}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+Stage & Acc & AUC & Sens & Spec & ECE \\
+\midrule
+Single pass, $\tau{=}0.5$ & \RAccPlain & \RAucPlain & \RSensPlain & \RSpecPlain & \REcePlain \\
++ TTA + temperature + val.\ $\tau$ & \RAcc & \RAuc & \RSens & \RSpec & \REce \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{figures/reliability.pdf}
+\caption{Reliability diagram on the test set before and after temperature scaling. The temperature fitted on validation data over-sharpens under the test-set shift.}
+\label{fig:rel}
+\end{figure}
+
+\subsection{Uncertainty-based referral}
+MC-dropout entropy is an effective signal for deferring cases (Fig.~\ref{fig:sel}). If the model decides all cases, accuracy is \SelAccFull{} and specificity is \SelSpecFull. Referring the 10\% most uncertain images to a radiologist raises accuracy on the remaining \SelKeptNinety{} images to \SelAccNinety{} and specificity to \SelSpecNinety. Referring 20\% gives \SelAccEighty{} accuracy and \SelSpecEighty{} specificity, while sensitivity stays at about \SelSensEighty. Referring cases at random leaves accuracy flat, so the gain comes from the uncertainty estimate itself. This gives a deployment a tunable trade-off between automation and reader workload that the v1 pipeline lacked.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{figures/selective.pdf}
+\caption{Accuracy on automatically decided cases as the most uncertain cases are referred.}
+\label{fig:sel}
+\end{figure}
+
+\subsection{Auxiliary subtype prediction}
+The auxiliary head comes at no extra annotation cost. On the test set it reaches \SubAcc{} three-class accuracy (normal, bacterial, viral) and separates bacterial from viral pneumonia with an AUC of \SubBVAuc{} (accuracy \SubBVAcc) among pneumonia cases. For context, DAViT~\cite{fu2025davit} reports an AUC of 0.84 for subtype classification with a dedicated model. Their protocol differs from ours, so the comparison is indicative only.
+
+\subsection{Learned fusion behaviour and explanations}
+The mean fusion gate settles at $\bar z=\GateFinal$ (Fig.~\ref{fig:gate}a), so the fused feature draws slightly more on the local branch than on the global one. This contrasts with v1, where the CNN contributed a single 256-d vector concatenated after pooling. The learned layer-aggregation weights stay close to uniform (\LayerWa, \LayerWb, \LayerWc, \LayerWd{} for blocks 9--12): all four blocks are used about equally, and no single block dominates.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/gate_layers.pdf}
+\caption{(a) Mean fusion gate per epoch (1 = global branch only). (b) Learned weights over the last four DINOv2 blocks.}
+\label{fig:gate}
+\end{figure}
+
+Fig.~\ref{fig:explain} shows the three explanation maps for confidently correct cases and for the most confident errors of the recommended model. The maps are informative mainly as a \emph{diagnostic of the model}, not as lesion localisation. CNN Grad-CAM concentrates on the mediastinum and the central lower chest rather than on focal opacities. DINOv2 attention is patchy and dominated by a few isolated high-activation tokens, a known artefact of ViTs trained without register tokens~\cite{darcet2024registers}. In the error cases, both branches place weight on corner text markers and image borders, the kind of shortcut that earlier CXR studies warn about~\cite{zech2018confounding}. The gate-weighted map makes these failure modes visible in one image. Pairing it with lung-field segmentation or register-equipped backbones is a natural next step.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/explanations.pdf}
+\caption{Dual-branch explanations for true normals, true pneumonias and the most confident errors.}
+\label{fig:explain}
+\end{figure}
+
+\section{Discussion}
+\textbf{What changed and why it matters.} The main gain of v2 over v1 is trustworthiness rather than a higher headline number. The leakage-free protocol shows that v1's 0.958 test accuracy was partly a product of checkpoint selection on leaked validation data. Re-trained honestly, v1 and the recommended GCAF-Net are statistically tied, but GCAF-Net trains about $4.4\times$ fewer parameters, misses fewer pneumonia cases, and adds calibrated, explainable, uncertainty-aware outputs.
+
+\textbf{Dataset shift.} Every model is near-perfect on patient-level validation (AUC $\approx$ 0.999) yet loses most of its specificity on the official test set. The test normals were acquired differently, so models trained on this dataset over-call pneumonia on them. CLAHE amplified the problem. Validation drawn from the training distribution cannot detect such effects, which is consistent with earlier warnings about CXR benchmarks~\cite{zech2018confounding,roberts2021pitfalls}.
+
+\textbf{Limitations.} (i) Results come from a single seed and a single dataset. (ii) The no-CLAHE configuration was chosen after observing test ablations, so its test numbers are optimistic. (iii) \LeakSharedTest{} patient IDs in the test set also occur in the training pool; whether they refer to the same individuals cannot be verified from the released metadata. (iv) Explanations are qualitative, were not checked against radiologist annotations, and show reliance on non-lung regions in some errors. External validation (e.g.\ on ChestX-ray14 or RSNA pneumonia data) is the most important next step.
+
+\section{Conclusion}
+This semester's work turned a high-scoring but optimistically evaluated DINOv2--CNN model into a leakage-free, reliability-aware pipeline. The architecture gained LoRA adaptation, multi-layer aggregation, bidirectional cross-attention, gated fusion and an auxiliary subtype head. The pipeline gained patient-level splitting, EMA-consistent checkpoint selection, validation-tuned operating points, MC-dropout referral and gate-weighted dual-branch explanations. Under an honest protocol the recommended model matches the previous one in accuracy with $4.4\times$ fewer trainable parameters and adds clinically useful outputs. Referring the 20\% most uncertain cases raises accuracy on the rest to \SelAccEighty. Future work will add multi-seed runs, external validation and shift-robust training.
