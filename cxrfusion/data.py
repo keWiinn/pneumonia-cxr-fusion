@@ -5,7 +5,7 @@ patient. Splitting validation data at image level (as the v1 pipeline did) puts
 images of the same patient on both sides of the split and inflates validation
 scores. Here the split is done over patient IDs parsed from the file names.
 
-Images are decoded once, resized to ``cache_size`` and stored as uint8 arrays,
+Images are decoded once, resized and stored as memory-mapped uint8 arrays,
 together with a CLAHE-enhanced copy, so training does not repeatedly decode
 full-resolution JPEGs.
 """
@@ -119,12 +119,14 @@ def apply_clahe(img: np.ndarray, clip: float = 2.0, grid: int = 8) -> np.ndarray
 
 
 def build_cache(records: list[Record], out_file: Path, size: int) -> None:
+    """Write labels/metadata to ``out_file`` (.npz) and each image variant to a
+    sibling ``<stem>_<variant>.npy`` that loaders memory-map."""
+    out_file = Path(out_file)
     raw = np.stack([load_resized(r.path, size) for r in records])
-    clahe = np.stack([apply_clahe(x) for x in raw])
+    np.save(out_file.with_name(f"{out_file.stem}_raw.npy"), raw)
+    np.save(out_file.with_name(f"{out_file.stem}_clahe.npy"), np.stack([apply_clahe(x) for x in raw]))
     np.savez(
         out_file,
-        raw=raw,
-        clahe=clahe,
         label=np.array([r.label for r in records], dtype=np.int64),
         subtype=np.array([r.subtype for r in records], dtype=np.int64),
         patient=np.array([r.patient for r in records]),
@@ -164,21 +166,38 @@ def build_transforms(img_size: int, train: bool) -> T.Compose:
 
 
 class CXRArrayDataset(Dataset):
-    """Serves images from a cache file; grayscale is replicated to 3 channels."""
+    """Serves cached images; grayscale is replicated to 3 channels.
+
+    The image array is memory-mapped and opened lazily, so DataLoader workers
+    share the OS page cache instead of each holding a private copy.
+    """
 
     def __init__(self, cache_file: Path, img_size: int, train: bool, use_clahe: bool):
-        data = np.load(cache_file)
-        self.images = data["clahe" if use_clahe else "raw"]
-        self.labels = data["label"]
-        self.subtypes = data["subtype"]
-        self.names = data["path"]
+        cache_file = Path(cache_file)
+        meta = np.load(cache_file)
+        self.labels = meta["label"]
+        self.subtypes = meta["subtype"]
+        self.names = meta["path"]
+        self.image_file = cache_file.with_name(f"{cache_file.stem}_{'clahe' if use_clahe else 'raw'}.npy")
+        self._images = None
         self.tf = build_transforms(img_size, train)
+
+    @property
+    def images(self) -> np.ndarray:
+        if self._images is None:
+            self._images = np.load(self.image_file, mmap_mode="r")
+        return self._images
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_images"] = None  # reopen in each worker instead of pickling the array
+        return state
 
     def __len__(self) -> int:
         return len(self.labels)
 
     def __getitem__(self, i: int):
-        x = torch.from_numpy(self.images[i]).unsqueeze(0).expand(3, -1, -1)
+        x = torch.from_numpy(np.array(self.images[i])).unsqueeze(0).expand(3, -1, -1)
         return self.tf(x), int(self.labels[i]), int(self.subtypes[i])
 
 
@@ -193,12 +212,12 @@ def make_loaders(cache_dir: Path, img_size: int, batch_size: int, use_clahe: boo
     weights = (1.0 / counts)[train_ds.labels]
     sampler = WeightedRandomSampler(torch.as_tensor(weights, dtype=torch.double), len(weights), replacement=True)
 
-    common = dict(batch_size=batch_size, num_workers=num_workers, pin_memory=True,
-                  persistent_workers=num_workers > 0)
+    eval_workers = min(num_workers, 2)
     return (
-        DataLoader(train_ds, sampler=sampler, drop_last=True, **common),
-        DataLoader(val_ds, shuffle=False, **common),
-        DataLoader(test_ds, shuffle=False, **common),
+        DataLoader(train_ds, batch_size=batch_size, sampler=sampler, drop_last=True, num_workers=num_workers,
+                   pin_memory=True, persistent_workers=num_workers > 0),
+        DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=eval_workers, pin_memory=True),
+        DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=eval_workers, pin_memory=True),
     )
 
 

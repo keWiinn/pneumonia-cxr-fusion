@@ -66,7 +66,7 @@ def main() -> None:
     for row, i in enumerate(idx):
         x, y, _ = ds[i]
         e = fused_explanation(model, x[None].to(device))
-        gray = torch.nn.functional.interpolate(torch.from_numpy(ds.images[i][None, None]).float(),
+        gray = torch.nn.functional.interpolate(torch.from_numpy(np.array(ds.images[i])[None, None]).float(),
                                                size=x.shape[-1], mode="bilinear")[0, 0].numpy().astype(np.uint8)
         panels = [np.repeat(gray[..., None], 3, 2) / 255.0, overlay(gray, e["gradcam"][0]),
                   overlay(gray, e["attention"][0]), overlay(gray, e["fused"][0])]
