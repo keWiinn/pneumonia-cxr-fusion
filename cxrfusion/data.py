@@ -212,12 +212,12 @@ def make_loaders(cache_dir: Path, img_size: int, batch_size: int, use_clahe: boo
     weights = (1.0 / counts)[train_ds.labels]
     sampler = WeightedRandomSampler(torch.as_tensor(weights, dtype=torch.double), len(weights), replacement=True)
 
-    eval_workers = min(num_workers, 2)
+    # Evaluation sets are small; worker processes would only add host RAM.
     return (
         DataLoader(train_ds, batch_size=batch_size, sampler=sampler, drop_last=True, num_workers=num_workers,
                    pin_memory=True, persistent_workers=num_workers > 0),
-        DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=eval_workers, pin_memory=True),
-        DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=eval_workers, pin_memory=True),
+        DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0, pin_memory=True),
+        DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=0, pin_memory=True),
     )
 
 
