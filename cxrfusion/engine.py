@@ -157,6 +157,7 @@ def train(model: nn.Module, loaders, cfg: dict, out_dir: Path, device: torch.dev
             torch.save(ema.module.state_dict(), out_dir / "best_ema.pt")
 
     elapsed = time.time() - t0
+    params_info = count_parameters(model)  # recount: freeze-unfreeze runs end fully trainable
     summary = {"best_val_auc": best_auc, "train_minutes": elapsed / 60,
                "best_epoch": int(np.argmax([r["raw_val_auc" if select_on == "raw" else "val_auc"]
                                             for r in history]) + 1),
