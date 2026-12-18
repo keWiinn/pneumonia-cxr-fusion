@@ -1,6 +1,6 @@
 # GCAF-Net: Pneumonia Detection from Chest X-Rays
 
-Leakage-free, calibrated and uncertainty-aware pneumonia detection with a
+Leakage-free and uncertainty-aware pneumonia detection with a
 **gated cross-attention fusion** of a LoRA-adapted **DINOv2** transformer and a
 residual-SE **CNN**.
 

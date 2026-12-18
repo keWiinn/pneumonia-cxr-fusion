@@ -1,38 +1,38 @@
 \section{Introduction}
-Pneumonia remains one of the leading infectious causes of death in children under five, and the chest X-ray (CXR) is the first-line imaging test for it. Reading paediatric CXRs is difficult: consolidations can be faint, viral and bacterial patterns overlap, and inter-reader agreement is modest. Deep networks have therefore been studied extensively as second readers, from CheXNet~\cite{rajpurkar2017chexnet} and the transfer-learning study of Kermany et al.~\cite{kermany2018} to recent hybrids of Vision Transformers (ViTs) and convolutional networks such as DAViT~\cite{fu2025davit}.
+Pneumonia kills more children under five than any other single infection, and the chest X-ray (CXR) is usually the first test ordered when it is suspected. Paediatric films are hard to read. Consolidations can be faint, viral and bacterial patterns look alike, and two radiologists often disagree on the same film. Many groups have therefore trained deep networks to act as a second reader, from CheXNet~\cite{rajpurkar2017chexnet} and the transfer-learning study of Kermany et al.~\cite{kermany2018} to recent hybrids of Vision Transformers (ViTs) and convolutional networks such as DAViT~\cite{fu2025davit}.
 
-In the previous phase of this project (semester~6) we built a hybrid of a DINOv2 ViT-S/14~\cite{oquab2024dinov2} and a small CNN. The two branch embeddings were concatenated and the model was trained with a freeze--unfreeze schedule and an exponential moving average (EMA) of the weights. That model reached a test accuracy of 0.958 and an AUC of 0.990. Auditing it this semester revealed problems in both the architecture and the evaluation protocol:
+In the previous phase of this project (semester~6) we built a hybrid of a DINOv2 ViT-S/14~\cite{oquab2024dinov2} and a small CNN. The two branch embeddings were concatenated and the model was trained with a freeze--unfreeze schedule and an exponential moving average (EMA) of the weights. That model reached a test accuracy of 0.958 and an AUC of 0.990. When we went back over the code this semester, we found five problems:
 \begin{itemize}
-\item \textbf{Patient leakage in validation.} The validation set was drawn at random over \emph{images}. The dataset contains several radiographs per patient, and \SplitIValLeakImg{} of the \SplitIValImg{} validation images (\SplitILeakPct\%) belonged to a patient who also had images in the training set. Validation scores, and therefore checkpoint selection, were optimistic.
-\item \textbf{Shallow fusion.} Only the DINOv2 CLS vector was used, and it was concatenated with a globally pooled CNN vector. The spatial evidence from both branches was discarded before the branches could interact.
-\item \textbf{Costly, fragile adaptation.} After the freeze phase, all 22M backbone parameters were fine-tuned at a learning rate of $10^{-6}$.
+\item \textbf{Patient leakage in validation.} The validation set was drawn at random over \emph{images}. The dataset contains several radiographs per patient, and \SplitIValLeakImg{} of the \SplitIValImg{} validation images (\SplitILeakPct\%) belonged to a patient who also had images in the training set. Validation scores were therefore too high, and so was every checkpoint decision made from them.
+\item \textbf{Shallow fusion.} Only the DINOv2 CLS vector was used. It was concatenated with a globally pooled CNN vector, so all spatial information was thrown away before the two branches met.
+\item \textbf{Full fine-tuning.} After the freeze phase, all 22M backbone parameters were updated at a learning rate of $10^{-6}$, which is expensive and easy to overfit on 5k images.
 \item \textbf{Mismatched checkpoint selection.} The checkpoint was chosen using the \emph{raw} model's validation AUC, but the \emph{EMA} weights were saved and reported.
-\item \textbf{Uncalibrated, single-threshold output.} The model output a fixed 0.5 decision with no calibration, no uncertainty and no mechanism for deferring hard cases. Grad-CAM covered only the small CNN branch, which is not the one that carries most of the decision.
+\item \textbf{A bare 0.5 decision.} The model gave a yes/no answer at a fixed threshold, with no uncertainty estimate and no way to hand hard cases to a person. Grad-CAM was computed only for the small CNN branch, even though the transformer branch drives most of the prediction.
 \end{itemize}
 
-This paper reports the second phase, which redesigns both the architecture and the pipeline around these findings. Our contributions are:
+This paper describes the second phase of the project, in which we fixed these problems. The main changes are:
 \begin{enumerate}
 \item \textbf{GCAF-Net}, a gated cross-attention fusion network. A LoRA-adapted~\cite{hu2022lora} DINOv2 encoder provides multi-layer patch tokens and a residual squeeze-and-excitation (SE) CNN provides a stride-8 token map. The two token sets exchange information through bidirectional cross-attention, and a learned per-channel gate then fuses them. An auxiliary head predicts the pneumonia subtype (normal, bacterial or viral).
 \item \textbf{A leakage-free evaluation protocol.} We split by patient and quantify how much image-level splitting inflates validation scores.
-\item \textbf{A deployment-oriented inference stage.} It combines flip test-time augmentation, temperature scaling~\cite{guo2017calibration}, a threshold tuned on validation data, and Monte-Carlo (MC) dropout~\cite{gal2016dropout} uncertainty that refers the least certain cases to a radiologist.
-\item \textbf{Dual-branch explanations.} We combine CNN Grad-CAM~\cite{selvaraju2017gradcam} and DINOv2 CLS attention, weighted by the learned fusion gate.
-\item \textbf{A controlled empirical study.} All baselines and ablations are re-trained on the same split, with bootstrap confidence intervals and exact McNemar tests~\cite{dietterich1998tests}. Code, configurations and the scripts that generate every number and figure are released.
+\item \textbf{A revised inference stage} that combines flip test-time augmentation, temperature scaling~\cite{guo2017calibration}, a threshold tuned on validation data, and Monte-Carlo (MC) dropout~\cite{gal2016dropout} uncertainty that refers the least certain cases to a radiologist.
+\item \textbf{Explanations for both branches}: CNN Grad-CAM~\cite{selvaraju2017gradcam} and DINOv2 CLS attention, mixed according to the learned fusion gate.
+\item \textbf{A like-for-like comparison.} Every baseline and ablation is re-trained on the same split and tested with bootstrap confidence intervals and exact McNemar tests~\cite{dietterich1998tests}. The code, the configurations and the scripts that produce each number and figure in this paper are public.
 \end{enumerate}
 
 \section{Related Work}
-\textbf{CNNs for pneumonia.} Kermany et al.~\cite{kermany2018} released the paediatric dataset used here and fine-tuned Inception-v3. CheXNet~\cite{rajpurkar2017chexnet} applied DenseNet-121~\cite{huang2017densenet} to ChestX-ray14. Residual~\cite{he2016resnet} and SE~\cite{hu2018senet} designs remain strong local-texture extractors.
+\textbf{CNNs for pneumonia.} Kermany et al.~\cite{kermany2018} released the paediatric dataset used here and fine-tuned Inception-v3. CheXNet~\cite{rajpurkar2017chexnet} applied DenseNet-121~\cite{huang2017densenet} to ChestX-ray14. Residual~\cite{he2016resnet} and SE~\cite{hu2018senet} blocks are still a common choice for picking up local texture.
 
-\textbf{Transformers and hybrids.} ViTs~\cite{dosovitskiy2021vit} model long-range context, and self-supervised pre-training (DINO~\cite{caron2021dino}, DINOv2~\cite{oquab2024dinov2}) yields features that transfer well to small medical datasets. Several architectures combine convolution and attention: CoAtNet~\cite{dai2021coatnet} interleaves them, TransUNet~\cite{chen2021transunet} stacks them for segmentation, and CrossViT~\cite{chen2021crossvit} exchanges information between token streams through cross-attention. DAViT~\cite{fu2025davit} adapts a ViT to the CXR domain and refines its tokens with a shallow CNN. Our design differs from DAViT in three ways: the CNN runs on the image as a parallel branch rather than on ViT tokens; the branches interact through bidirectional cross-attention; and the backbone is adapted with LoRA rather than by full domain pre-training.
+\textbf{Transformers and hybrids.} ViTs~\cite{dosovitskiy2021vit} relate distant parts of an image through self-attention, and self-supervised pre-training such as DINO~\cite{caron2021dino} and DINOv2~\cite{oquab2024dinov2} gives features that work reasonably well on small medical datasets. Several architectures combine convolution and attention: CoAtNet~\cite{dai2021coatnet} interleaves them, TransUNet~\cite{chen2021transunet} stacks them for segmentation, and CrossViT~\cite{chen2021crossvit} exchanges information between token streams through cross-attention. DAViT~\cite{fu2025davit} adapts a ViT to the CXR domain and refines its tokens with a shallow CNN. Our model differs from DAViT in three ways. Our CNN reads the image directly as a parallel branch, the two branches exchange information through cross-attention in both directions, and the backbone is adapted with LoRA instead of a full domain pre-training stage.
 
 \textbf{Parameter-efficient adaptation.} LoRA~\cite{hu2022lora} learns low-rank updates to frozen weight matrices, which limits overfitting and memory use when the labelled set is small.
 
-\textbf{Reliability.} Modern networks are often over-confident, and temperature scaling~\cite{guo2017calibration} is a simple, strong fix. MC dropout~\cite{gal2016dropout} approximates predictive uncertainty and enables selective classification~\cite{geifman2017selective}, where a model abstains on cases it is unsure about. Reviews of CXR models~\cite{roberts2021pitfalls,zech2018confounding} identify data leakage and confounding as the most common reasons reported results fail to hold up, which motivates our patient-level protocol.
+\textbf{Reliability.} Deep classifiers tend to be over-confident; Guo et al.~\cite{guo2017calibration} showed that a single temperature parameter corrects much of this on in-distribution data. MC dropout~\cite{gal2016dropout} approximates predictive uncertainty and enables selective classification~\cite{geifman2017selective}, where a model abstains on cases it is unsure about. Reviews of published CXR models~\cite{roberts2021pitfalls,zech2018confounding} list data leakage and confounding among the most frequent reasons reported results do not hold up elsewhere. That is the reason we split by patient.
 
 \section{Method}
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/architecture.pdf}
-\caption{GCAF-Net. A LoRA-adapted DINOv2 branch (global) and a residual-SE CNN branch (local) produce token sets that exchange information through bidirectional cross-attention. A per-channel gate fuses the pooled vectors. A pneumonia head and an auxiliary subtype head share the fused feature. At inference, temperature scaling with a validation-tuned threshold produces the decision, and MC dropout on the head flags uncertain cases for referral.}
+\caption{GCAF-Net. A LoRA-adapted DINOv2 branch (global) and a residual-SE CNN branch (local) produce token sets that exchange information through bidirectional cross-attention. A per-channel gate fuses the pooled vectors. A pneumonia head and an auxiliary subtype head share the fused feature. At test time, a threshold fitted on validation data gives the decision, and MC dropout on the head flags uncertain cases for referral.}
 \label{fig:arch}
 \end{figure*}
 
@@ -58,7 +58,7 @@ Two pre-norm cross-attention blocks with 6 heads and a feed-forward sublayer run
 G' &= G + \mathrm{MHA}(\mathrm{LN}(G), \mathrm{LN}(L), \mathrm{LN}(L)),\\
 L' &= L + \mathrm{MHA}(\mathrm{LN}(L), \mathrm{LN}(G), \mathrm{LN}(G)),
 \end{align}
-each followed by a residual MLP. Global tokens can therefore query specific local textures, and local tokens can be re-weighted by the global anatomical context. We pool $g = G'_{\text{CLS}}$ and $l = \mathrm{mean}(L')$ and fuse them with a per-channel gate~\cite{arevalo2017gmu}:
+each followed by a residual MLP. In this way the transformer tokens can look up local texture, and the CNN tokens get information about the whole chest. We pool $g = G'_{\text{CLS}}$ and $l = \mathrm{mean}(L')$ and fuse them with a per-channel gate~\cite{arevalo2017gmu}:
 \begin{equation}
 z = \sigma(W_z[g;l]),\qquad f = z\odot g + (1-z)\odot l.
 \end{equation}
@@ -69,27 +69,27 @@ After LayerNorm and dropout ($p{=}0.3$), two linear heads predict $y$ and $s$. T
 \begin{equation}
 \mathcal{L} = \mathrm{CE}_\epsilon(\hat y, y) + \lambda\,\mathrm{CE}_\epsilon(\hat s, s),
 \end{equation}
-with label smoothing $\epsilon{=}0.05$ and $\lambda{=}0.3$. The auxiliary task~\cite{caruana1997multitask} pushes the shared representation to separate bacterial from viral patterns, which are the main source of intra-class variation in the positive class. Class imbalance is handled with a weighted random sampler, as in v1.
+with label smoothing $\epsilon{=}0.05$ and $\lambda{=}0.3$. The auxiliary task~\cite{caruana1997multitask} asks the shared features to tell bacterial from viral cases, which is where most of the variation inside the positive class comes from. Class imbalance is handled with a weighted random sampler, as in v1.
 
 Optimisation uses AdamW~\cite{loshchilov2019adamw} (weight decay 0.05) with learning rates of $3{\times}10^{-4}$ for the fusion and heads and $2{\times}10^{-4}$ for the LoRA parameters. The schedule is a one-epoch warm-up followed by cosine decay over 20 epochs, with batch size 32, mixed precision and gradient clipping at 1.0. An EMA of the weights (decay 0.998)~\cite{tarvainen2017meanteacher} is maintained, and \emph{the same EMA weights are used for validation, checkpoint selection and testing}.
 
 \subsection{Reliability-aware inference}
 \label{sec:infer}
-The inference stage has three steps, and every one of its parameters is fitted on the validation set only:
+Inference has three steps. All of their parameters are fitted on the validation set:
 \begin{enumerate}
 \item \textbf{TTA and calibration.} Logits are averaged over the image and its horizontal flip. A temperature $T$ is then fitted by minimising the validation negative log-likelihood~\cite{guo2017calibration}.
 \item \textbf{Operating point.} The decision threshold $\tau$ maximises Youden's $J$ on the calibrated validation probabilities, instead of being fixed at 0.5.
-\item \textbf{Uncertainty and referral.} The pre-head feature is computed once, and 30 dropout masks are applied to the head (MC dropout~\cite{gal2016dropout}). The predictive entropy ranks cases. A deployment then decides a chosen fraction (coverage) of cases automatically and refers the rest to a reader~\cite{geifman2017selective}.
+\item \textbf{Uncertainty and referral.} The pre-head feature is computed once, and 30 dropout masks are applied to the head (MC dropout~\cite{gal2016dropout}). Cases are ranked by predictive entropy. A user picks what fraction of cases the model should decide on its own (the coverage), and the rest go to a reader~\cite{geifman2017selective}.
 \end{enumerate}
 
 \subsection{Dual-branch explanation}
 \label{sec:explain}
-For each image we compute three maps: Grad-CAM~\cite{selvaraju2017gradcam} on the last CNN stage, $M_c$; the head-averaged CLS-to-patch attention of the last DINOv2 block~\cite{abnar2020rollout}, $M_a$; and a fused map $M = \bar z\,M_a + (1-\bar z)\,M_c$. Each map is min--max normalised before fusion. Weighting by the learned gate makes the explanation reflect how much the model actually relied on each branch. The v1 pipeline showed only $M_c$.
+For each image we compute three maps: Grad-CAM~\cite{selvaraju2017gradcam} on the last CNN stage, $M_c$; the head-averaged CLS-to-patch attention of the last DINOv2 block~\cite{abnar2020rollout}, $M_a$; and a fused map $M = \bar z\,M_a + (1-\bar z)\,M_c$. Each map is min--max normalised before fusion. Using the gate as the weight means each branch appears in the map roughly in proportion to its share of the fused feature. The v1 pipeline only produced $M_c$.
 
 \section{Experimental Setup}
-\textbf{Data.} We use the Kermany paediatric CXR dataset~\cite{kermany2018} (Kaggle release). The official training and validation folders are merged into a pool of \PoolImages{} images from \PoolPatients{} patients. Patient IDs are parsed from the file names. 10\% of the images, drawn by patient and stratified by class, form the validation set: \SplitPValImg{} images from \SplitPValPat{} patients, against \SplitPTrainImg{} training images from \SplitPTrainPat{} patients, with no shared patients. The official test set of \TestImages{} images is never used for any decision. For the leakage study, the v1 image-level split is regenerated with the same seed.
+\textbf{Data.} We use the Kermany paediatric CXR dataset~\cite{kermany2018} (Kaggle release). The official training and validation folders are merged into a pool of \PoolImages{} images from \PoolPatients{} patients. Patient IDs are parsed from the file names. 10\% of the images, drawn by patient and stratified by class, form the validation set: \SplitPValImg{} images from \SplitPValPat{} patients, against \SplitPTrainImg{} training images from \SplitPTrainPat{} patients, with no shared patients. The official test set of \TestImages{} images is not used for training, checkpoint selection, calibration or threshold fitting. The one choice we made after looking at it, dropping CLAHE, is flagged wherever it matters. For the leakage study, the v1 image-level split is regenerated with the same seed.
 
-\textbf{Compared models.} All models are trained from scratch on the same split, seed (42) and hardware (one NVIDIA RTX~4060 Laptop GPU, 8\,GB):
+\textbf{Compared models.} All models are trained with the same split, seed (42) and hardware (one NVIDIA RTX~4060 Laptop GPU, 8\,GB). Models that use DINOv2 start from its public pre-trained weights.
 \begin{itemize}
 \item \textbf{CNN only}: the residual-SE branch with a linear head;
 \item \textbf{DINOv2-LoRA only}: the global branch alone;
@@ -98,4 +98,4 @@ For each image we compute three maps: Grad-CAM~\cite{selvaraju2017gradcam} on th
 \end{itemize}
 Ablations remove one component at a time.
 
-\textbf{Metrics.} We report accuracy, ROC-AUC, F1, sensitivity, specificity, Brier score and expected calibration error (ECE, 15 bins). Unless stated otherwise, the test metrics use the full inference stage of Sec.~\ref{sec:infer} for every model, so the comparison isolates the architecture. We also report v1's original protocol (single pass, threshold 0.5). 95\% confidence intervals come from 2{,}000 bootstrap resamples of the test set, and paired comparisons use the exact McNemar test.
+\textbf{Metrics.} We report accuracy, ROC-AUC, F1, sensitivity, specificity, Brier score and expected calibration error (ECE, 15 bins). Unless stated otherwise, every model goes through the same inference stage (Sec.~\ref{sec:infer}), so differences come from the models and not from post-processing. We also report v1's original protocol (single pass, threshold 0.5). 95\% confidence intervals come from 2{,}000 bootstrap resamples of the test set, and paired comparisons use the exact McNemar test.
